@@ -16,7 +16,7 @@ Live modes additionally require your own configuration (and cloud token for clou
 Without a source/cloud selection the app uses synthetic demo data. Host defaults
 to USB `10.0.4.20`; only select your physical bar when you intend to display there.
 `--test` draws once and exits; Ctrl-C/SIGTERM releases display ownership.
-`--interval 3` controls page rotation, **not cloud polling**.
+`--interval 3` controls page rotation (1–3600 s), **not cloud polling**.
 
 ## Direct cloud setup
 
@@ -157,9 +157,11 @@ override unit/timestamp. Missing probes/null/connected:false mean unavailable;
 missing timestamps, age > stale_after (default 120s) or >30 seconds in the future
 mean stale. Samples in this repository deliberately demonstrate old data.
 Use atomic file replacement. `FIREBOARD_BRIDGE_TOKEN` is optional Bearer auth,
-environment only, requires HTTPS. Redirects are rejected and URL responses limited
+environment only, requires HTTPS, and is sent only to the `--source` bridge
+fetch (never to a remote `--config`). Redirects are rejected and URL responses limited
 to 1 MiB. Bridge/file input is read every page, not cloud-cached; choose an interval
-appropriate to your bridge. Failed reads show SOURCE ERROR rather than cached data.
+appropriate to your bridge. Snapshots older than the last accepted sample are
+rejected so readings never move backwards. Failed reads show SOURCE ERROR rather than cached data.
 
 ## Thresholds and display
 

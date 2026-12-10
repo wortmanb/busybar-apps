@@ -90,11 +90,11 @@ class Tests(unittest.TestCase):
         response = MagicMock()
         response.__enter__.return_value.read.return_value = b'{"channels": []}'
         build.return_value.open.return_value = response
-        self.assertEqual(app.load_source('https://example.invalid/data'), {'channels': []})
+        self.assertEqual(app.load_source('https://example.invalid/data', bridge_token=True), {'channels': []})
         req = build.return_value.open.call_args.args[0]
         self.assertEqual(req.get_header('Authorization'), 'Bearer test-token')
         with self.assertRaises(ValueError):
-            app.load_source('http://example.invalid/data')
+            app.load_source('http://example.invalid/data', bridge_token=True)
         with self.assertRaises(ValueError):
             app.NoRedirect().redirect_request(None, None, 302, '', {}, 'https://other')
 

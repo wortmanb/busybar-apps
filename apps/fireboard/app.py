@@ -4,6 +4,7 @@ import argparse
 import copy
 import datetime
 import email.utils
+import http.client
 import json
 import ipaddress
 import re
@@ -24,9 +25,14 @@ WHITE, GREEN, AMBER, RED = "#FFFFFFFF", "#00DD88FF", "#FFAA00FF", "#FF4444FF"
 
 
 def number(value):
-    if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (float, int)):
         raise ValueError("expected finite number")
-    return float(value)
+    try:
+        if not math.isfinite(value):
+            raise ValueError("expected finite number")
+        return float(value)
+    except OverflowError:
+        raise ValueError("number out of range") from None
 
 
 def convert(value, source, target):
@@ -322,7 +328,7 @@ class CloudSource:
                     self.next_poll = now + delay
                 else:
                     self.backoff(now)
-            except (OSError, ValueError, TypeError, KeyError):
+            except (OSError, http.client.HTTPException, RecursionError, ValueError, TypeError, KeyError):
                 self.status = "OFFLINE"
                 self.backoff(now)
         # Blank immediately: no unbounded retention of failed-source samples.
@@ -418,7 +424,7 @@ class HomeAssistantSource:
                             pass
                         rate_limited = True
                         break
-                except (OSError, ValueError, TypeError):
+                except (OSError, http.client.HTTPException, RecursionError, ValueError, TypeError):
                     failed, states[entity] = True, {}
             state = states[entity]
             attrs = state.get("attributes")
@@ -448,12 +454,12 @@ class HomeAssistantSource:
         return copy.deepcopy(self.cache)
 
 
-def load_source(source):
-    if source.startswith(("https://", "http://")):
+def load_source(source, bridge_token=False):
+    if source.lower().startswith(("https://", "http://")):
         parsed = urllib.parse.urlsplit(source)
         if parsed.username or parsed.password or parsed.fragment:
             raise ValueError("URL credentials and fragments are not supported")
-        token = os.environ.get("FIREBOARD_BRIDGE_TOKEN")
+        token = os.environ.get("FIREBOARD_BRIDGE_TOKEN") if bridge_token else None
         if token and parsed.scheme != "https":
             raise ValueError("bridge token requires HTTPS")
         headers = {"Accept": "application/json"}
@@ -501,6 +507,17 @@ def demo(now):
         {"id": str(i + 1), "temperature": temp} for i, temp in enumerate([158, 172, 250, 238])]}
 
 
+def snapshot_stamp(data):
+    """Newest numeric sample timestamp in a snapshot, or None when unknown."""
+    if not isinstance(data, dict):
+        return None
+    channels = data.get("channels")
+    items = [data] + ([c for c in channels if isinstance(c, dict)] if isinstance(channels, list) else [])
+    stamps = [float(i["updated_at"]) for i in items
+              if type(i.get("updated_at")) in (int, float) and math.isfinite(i["updated_at"])]
+    return max(stamps) if stamps else None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="10.0.4.20")
@@ -510,33 +527,39 @@ def main():
     parser.add_argument("--cloud", action="store_true", help="direct FireBoard cloud (env FIREBOARD_TOKEN)")
     parser.add_argument("--demo", action="store_true", help="explicit demo (also default without source)")
     parser.add_argument("--test", action="store_true", help="draw one demo frame and exit")
-    parser.add_argument("--interval", type=float, default=3, help="page duration, seconds (minimum 1)")
+    parser.add_argument("--interval", type=float, default=3, help="page duration, seconds (1 to 3600)")
     args = parser.parse_args()
-    if not math.isfinite(args.interval) or args.interval < 1:
-        parser.error("interval must be finite and >= 1")
+    if not math.isfinite(args.interval) or args.interval < 1 or args.interval > 3600:
+        parser.error("interval must be finite and between 1 and 3600 seconds")
     if sum(bool(x) for x in (args.source, args.cloud, args.demo, args.ha)) > 1:
         parser.error("choose only one of --source, --cloud, --demo, --ha")
     if (args.source or args.cloud or args.ha) and not args.config:
         parser.error("--source/--cloud/--ha requires --config")
     config = load_source(args.config) if args.config else DEMO_CONFIG
     cloud = HomeAssistantSource(config) if args.ha else CloudSource(config) if args.cloud else None
-    last_status = None
+    last_status = last_stamp = None
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     page = 0
     started = time.monotonic()
     try:
         while True:
             try:
-                now = time.time()
-                data = cloud.read() if cloud else load_source(args.source) if args.source else demo(now)
+                data = (cloud.read() if cloud else load_source(args.source, bridge_token=True)
+                        if args.source else demo(time.time()))
+                now = time.time()  # after a possibly slow poll, so expired readings go stale
+                stamp = snapshot_stamp(data)
+                if stamp is not None and last_stamp is not None and stamp < last_stamp:
+                    raise ValueError("snapshot older than last accepted sample")
                 probes = parse(data, config, now)
                 elements = render(probes, config.get("unit", "F"), page, time.monotonic() - started)
+                if stamp is not None:
+                    last_stamp = stamp
                 if cloud and cloud.status != last_status:
                     print("Source status: " + cloud.status, file=sys.stderr)
                     last_status = cloud.status
                 if cloud and cloud.status not in ("OK", "PARTIAL", "RATE LIMIT"):
                     raise ValueError("cloud unavailable")
-            except (OSError, ValueError, KeyError, TypeError):
+            except (OSError, http.client.HTTPException, RecursionError, ValueError, KeyError, TypeError):
                 # Never display cached readings as current after an ingestion error.
                 elements = render([], config.get("unit", "F"), page,
                                   error=cloud.status if cloud and cloud.status != "OK" else "SOURCE ERROR")
