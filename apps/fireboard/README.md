@@ -169,7 +169,10 @@ rejected so readings never move backwards. Failed reads show SOURCE ERROR rather
 characters), role food/pit/grate/ignore, optional `lower`/`upper`, optional heating
 `targets`, and `baseline` (default 32 F / 0 C). All config values are in display
 `unit` F/C; convert config thresholds/baseline if changing units. Targets must be
-above baseline and are sorted/deduplicated; lower must be below upper.
+above baseline and are sorted/deduplicated; lower must be below upper. After
+uppercasing and truncation to four characters, visible channels must have unique
+labels (e.g. `ABCDE`/`ABCDF` collide); a collision is rejected with a ValueError naming
+the label. `ignore` channels are exempt. This applies to every config source.
 
 **Thresholds are explicitly local, manually configured limits, not downloaded
 FireBoard alerts.** Mirror desired current thresholds manually into lower/upper.

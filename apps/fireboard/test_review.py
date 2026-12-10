@@ -127,5 +127,30 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("210", texts(frames[2]))
 
 
+class LabelCollisionTests(unittest.TestCase):
+    def parse(self, labels, roles=None):
+        chans = {str(i): {"label": l, **({"role": roles[i]} if roles else {})}
+                 for i, l in enumerate(labels)}
+        data = {"unit": "F", "updated_at": 1, "channels": []}
+        return app.parse(data, {"channels": chans}, 1)
+
+    def test_collision_rejected(self):
+        for pair in (("ABCDE", "ABCDF"), ("FOOD A", "FOOD B"), ("abcd", "ABCD")):
+            with self.assertRaisesRegex(ValueError, pair[0].upper()[:4]):
+                self.parse(pair)
+
+    def test_distinct_accepted(self):
+        self.assertEqual([p.label for p in self.parse(["ABCDE", "BCDEF"])], ["ABCD", "BCDE"])
+
+    def test_hidden_ignored(self):
+        self.assertEqual(len(self.parse(["ABCDE", "ABCDF"], ["food", "ignore"])), 1)
+
+    def test_demo_and_samples(self):
+        empty = {"unit": "F", "updated_at": 1, "channels": []}
+        app.parse(empty, app.DEMO_CONFIG, 1)
+        cfg = json.load(open(os.path.join(os.path.dirname(__file__), "config.json")))
+        app.parse(empty, cfg, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

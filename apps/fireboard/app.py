@@ -73,6 +73,7 @@ def parse(data, config, now):
             raise ValueError("duplicate channel id")
         indexed[key] = channel
     probes = []
+    seen = set()
     if not isinstance(config.get("channels"), dict):
         raise ValueError("config channels must be an object")
     for key, settings in config["channels"].items():
@@ -100,7 +101,11 @@ def parse(data, config, now):
                   (("LO", "lower"), ("HI", "upper")) if settings.get(name) is not None]
         if len(limits) == 2 and limits[0][1] >= limits[1][1]:
             raise ValueError("lower must be less than upper")
-        probes.append(Probe(label[:4], role, temp, stale, targets, baseline, limits))
+        label = label[:4]
+        if label in seen:
+            raise ValueError("duplicate visible label after truncation: " + label)
+        seen.add(label)
+        probes.append(Probe(label, role, temp, stale, targets, baseline, limits))
     if not probes or len(probes) > 99:
         raise ValueError("configure 1 to 99 visible channels")
     return probes
