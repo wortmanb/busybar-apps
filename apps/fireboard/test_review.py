@@ -170,6 +170,17 @@ class StampTests(unittest.TestCase):
                           [two(n, n - 10), one], config=TWO)
         self.assertNotIn("SOURCE ERROR", "".join(texts(frames[1])))
 
+    def test_null_channel_stamp_not_inherited(self):
+        data = {"updated_at": 1000, "channels": [{"id": "1", "updated_at": None}, {"id": "2"}]}
+        self.assertEqual(app.snapshot_stamps(data), {"2": 1000.0})
+
+    def test_null_then_actual_older_stamp_accepted(self):
+        n = int(time.time())
+        first = {"unit": "F", "updated_at": n, "channels": [{"id": "1", "temperature": 200, "updated_at": None}]}
+        second = {"unit": "F", "updated_at": n + 10, "channels": [{"id": "1", "temperature": 200, "updated_at": n - 5}]}
+        frames = run_main(["--source", "s", "--config", "c"], [first, second])
+        self.assertNotIn("SOURCE ERROR", "".join(texts(frames[1])))
+
     def test_future_stamp_not_recorded(self):
         n = int(time.time())
         frames = run_main(["--source", "s", "--config", "c"],

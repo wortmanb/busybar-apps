@@ -527,9 +527,10 @@ def snapshot_stamps(data):
     out = {}
     for c in data["channels"]:
         if isinstance(c, dict) and "id" in c:
-            own = stamp(c.get("updated_at"))
-            if own is not None or top is not None:
-                out[str(c["id"])] = own if own is not None else top
+            # Like parse(): fall back to the snapshot stamp only when the key is absent.
+            value = stamp(c["updated_at"]) if "updated_at" in c else top
+            if value is not None:
+                out[str(c["id"])] = value
     return out
 
 
