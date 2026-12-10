@@ -3,6 +3,7 @@ import http.client
 import io
 import json
 import os
+import time
 import unittest
 from unittest import mock
 
@@ -119,7 +120,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(seen, ["HTTPS://example.com/x.json"])
 
     def test_s7_older_snapshot_rejected(self):
-        big = 10 ** 12
+        big = int(time.time())
         frames = run_main(["--source", "s", "--config", "c"],
                           [snap(200, big), snap(150, big - 5), snap(210, big + 5)])
         self.assertIn("200", texts(frames[0]))
@@ -148,8 +149,40 @@ class LabelCollisionTests(unittest.TestCase):
     def test_demo_and_samples(self):
         empty = {"unit": "F", "updated_at": 1, "channels": []}
         app.parse(empty, app.DEMO_CONFIG, 1)
-        cfg = json.load(open(os.path.join(os.path.dirname(__file__), "config.json")))
+        with open(os.path.join(os.path.dirname(__file__), "config.json")) as f:
+            cfg = json.load(f)
         app.parse(empty, cfg, 1)
+
+
+def two(a, b):
+    return {"unit": "F", "channels": [{"id": "1", "temperature": 200, "updated_at": a},
+                                      {"id": "2", "temperature": 150, "updated_at": b}]}
+
+
+TWO = {"unit": "F", "channels": {"1": {"label": "A"}, "2": {"label": "B"}}}
+
+
+class StampTests(unittest.TestCase):
+    def test_missing_newest_probe_not_rejected(self):
+        n = int(time.time())
+        one = {"unit": "F", "channels": [{"id": "2", "temperature": 150, "updated_at": n - 10}]}
+        frames = run_main(["--source", "s", "--config", "c"],
+                          [two(n, n - 10), one], config=TWO)
+        self.assertNotIn("SOURCE ERROR", "".join(texts(frames[1])))
+
+    def test_future_stamp_not_recorded(self):
+        n = int(time.time())
+        frames = run_main(["--source", "s", "--config", "c"],
+                          [snap(200, n + 10 ** 6), snap(200, n)])
+        self.assertNotIn("SOURCE ERROR", "".join(texts(frames[1])))
+
+    def test_huge_timestamp_does_not_raise(self):
+        data = {"updated_at": 10**400, "channels": [{"id": "1", "updated_at": 10**400}]}
+        self.assertEqual(app.snapshot_stamps(data), {})
+
+    def test_per_probe_stamps(self):
+        data = {"updated_at": 5, "channels": [{"id": "1", "updated_at": 1000}, {"id": "2", "updated_at": 990}, {"id": "3"}]}
+        self.assertEqual(app.snapshot_stamps(data), {"1": 1000.0, "2": 990.0, "3": 5.0})
 
 
 if __name__ == "__main__":

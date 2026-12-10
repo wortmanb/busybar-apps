@@ -512,15 +512,25 @@ def demo(now):
         {"id": str(i + 1), "temperature": temp} for i, temp in enumerate([158, 172, 250, 238])]}
 
 
-def snapshot_stamp(data):
-    """Newest numeric sample timestamp in a snapshot, or None when unknown."""
-    if not isinstance(data, dict):
-        return None
-    channels = data.get("channels")
-    items = [data] + ([c for c in channels if isinstance(c, dict)] if isinstance(channels, list) else [])
-    stamps = [float(i["updated_at"]) for i in items
-              if type(i.get("updated_at")) in (int, float) and math.isfinite(i["updated_at"])]
-    return max(stamps) if stamps else None
+def snapshot_stamps(data):
+    """Map channel id -> numeric sample timestamp (channel's own, else the snapshot's)."""
+    if not isinstance(data, dict) or not isinstance(data.get("channels"), list):
+        return {}
+
+    def stamp(value):
+        try:
+            return number(value) if type(value) in (int, float) else None
+        except ValueError:
+            return None
+
+    top = stamp(data.get("updated_at"))
+    out = {}
+    for c in data["channels"]:
+        if isinstance(c, dict) and "id" in c:
+            own = stamp(c.get("updated_at"))
+            if own is not None or top is not None:
+                out[str(c["id"])] = own if own is not None else top
+    return out
 
 
 def main():
@@ -542,7 +552,8 @@ def main():
         parser.error("--source/--cloud/--ha requires --config")
     config = load_source(args.config) if args.config else DEMO_CONFIG
     cloud = HomeAssistantSource(config) if args.ha else CloudSource(config) if args.cloud else None
-    last_status = last_stamp = None
+    last_status = None
+    last_stamps = {}
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     page = 0
     started = time.monotonic()
@@ -552,13 +563,13 @@ def main():
                 data = (cloud.read() if cloud else load_source(args.source, bridge_token=True)
                         if args.source else demo(time.time()))
                 now = time.time()  # after a possibly slow poll, so expired readings go stale
-                stamp = snapshot_stamp(data)
-                if stamp is not None and last_stamp is not None and stamp < last_stamp:
+                stamps = snapshot_stamps(data)
+                if any(v < last_stamps.get(k, v) for k, v in stamps.items()):
                     raise ValueError("snapshot older than last accepted sample")
                 probes = parse(data, config, now)
                 elements = render(probes, config.get("unit", "F"), page, time.monotonic() - started)
-                if stamp is not None:
-                    last_stamp = stamp
+                # Per probe; future-dated stamps are never recorded so recovery works.
+                last_stamps.update((k, v) for k, v in stamps.items() if v <= now + 30)
                 if cloud and cloud.status != last_status:
                     print("Source status: " + cloud.status, file=sys.stderr)
                     last_status = cloud.status
